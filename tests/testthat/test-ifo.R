@@ -2,7 +2,7 @@ test_that("ifo_url() returns expected result", {
   local_mocked_bindings(
     read_html = \(x) rvest::read_html(test_path("fixtures", "ifo-time-series.html"))
   )
-  expected <- "https://www.ifo.de/sites/default/files/secure/timeseries/gsk-e-202608.xlsx" # nolint
+  expected <- "https://www.ifo.de/en/download/ifo-business-climate-november-2026"
   expect_identical(ifo_url("germany"), expected)
   expect_identical(ifo_url("sectors"), expected)
   types <- c(
@@ -26,6 +26,12 @@ test_that("ifo_url() returns expected result", {
     "vintage_construction"
   )
   lapply(types, \(type) expect_length(ifo_url(type), 1L))
+})
+
+test_that("ifo_url() errors if the page has no time series links", {
+  html <- "<html><head><title>Client Challenge</title></head><body></body></html>"
+  local_mocked_bindings(read_html = \(x) rvest::read_html(charToRaw(html)))
+  expect_snapshot(ifo_url("germany"), error = TRUE)
 })
 
 test_that("ifo_url() finds the employment workbook by its title", {
@@ -60,6 +66,25 @@ test_that("ifo_url() finds the climate workbooks by their link text", {
   expect_identical(ifo_url("import_climate"), "https://www.ifo.de/en/media/59043/download")
 })
 
+test_that("ifo_url() finds the business and expectation workbooks by their link text", {
+  texts <- c(
+    germany = "ifo Business Climate (November 2026)",
+    export = "ifo Export Expectations (November 2026)",
+    eastern = "ifo Business Climate for Eastern Germany (November 2026)",
+    saxony = "ifo Business Climate Saxony (November 2026).",
+    export_climate = "ifo Export Climate October 2026"
+  )
+  hrefs <- paste0("https://www.ifo.de/en/download/", names(texts))
+  links <- sprintf('<a href="%s" title="Download"><span>%s</span></a>', hrefs, texts)
+  html <- sprintf('<div class="paragraph--linkliste">%s</div>', paste(links, collapse = ""))
+  local_mocked_bindings(read_html = \(x) rvest::read_html(charToRaw(html)))
+
+  for (type in names(texts)) {
+    expect_identical(ifo_url(type), paste0("https://www.ifo.de/en/download/", type))
+  }
+  expect_identical(ifo_url("sectors"), "https://www.ifo.de/en/download/germany")
+})
+
 test_that("ifo_url() finds the vintage workbooks", {
   files <- c(
     germany = "Germany",
@@ -91,14 +116,25 @@ test_that("ifo_url() finds the vintage workbooks", {
 test_that("ifo_file() downloads the workbook for a type", {
   local_mocked_bindings(ifo_url = \(type) paste0("https://example.org/", type, ".xlsx"))
   local_mocked_bindings(
-    curl_download = \(url, destfile, ...) writeLines(url, destfile),
+    curl_download = \(url, destfile, ...) writeBin(charToRaw(paste0("PK\003\004", url)), destfile),
     .package = "curl"
   )
 
   path <- ifo_file("export")
   on.exit(unlink(path))
   expect_match(path, "\\.xlsx$")
-  expect_identical(readLines(path), "https://example.org/export.xlsx")
+  expect_identical(rawToChar(readBin(path, "raw", 100L)[-(1:4)]), "https://example.org/export.xlsx")
+})
+
+test_that("ifo_file() errors if the download is not a workbook", {
+  local_mocked_bindings(
+    ifo_url = \(type) "https://www.ifo.de/en/download/ifo-export-expectations-november-2026"
+  )
+  local_mocked_bindings(
+    curl_download = \(url, destfile, ...) writeLines("<title>Client Challenge</title>", destfile),
+    .package = "curl"
+  )
+  expect_snapshot(ifo_file("export"), error = TRUE)
 })
 
 test_that("ifo_expectation() drops rows without observations", {

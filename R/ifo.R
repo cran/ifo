@@ -27,8 +27,8 @@
 #' @seealso The [article](https://m-muecke.github.io/ifo/articles/getting-started.html) for
 #'   a reproducible example.
 #' @export
-#' @examplesIf curl::has_internet()
-#' \donttest{
+#' @examples
+#' \dontrun{
 #' business <- ifo_business("germany")
 #' head(business)
 #' }
@@ -118,8 +118,8 @@ ifo_business <- function(
 #' @returns A `data.frame()` containing the monthly ifo expectation time series.
 #' @inherit ifo_business source
 #' @export
-#' @examplesIf curl::has_internet()
-#' \donttest{
+#' @examples
+#' \dontrun{
 #' expectation <- ifo_expectation("export")
 #' head(expectation)
 #' }
@@ -169,8 +169,8 @@ ifo_expectation <- function(type = c("export", "employment")) {
 #' @references
 #' `r format_bib("grimme2018ifo", "grimme2021forecasting")`
 #' @export
-#' @examplesIf curl::has_internet()
-#' \donttest{
+#' @examples
+#' \dontrun{
 #' climate <- ifo_climate("import")
 #' head(climate)
 #' }
@@ -227,8 +227,8 @@ ifo_climate <- function(type = c("import", "export", "world", "euro")) {
 #' @returns A `data.frame()` containing the monthly ifo business climate vintages in long format.
 #' @inherit ifo_business source
 #' @export
-#' @examplesIf curl::has_internet()
-#' \donttest{
+#' @examples
+#' \dontrun{
 #' vintage <- ifo_vintage("germany")
 #' head(vintage)
 #' }
@@ -285,8 +285,18 @@ ifo_download <- function(type, ..., quarterly = FALSE) {
 }
 
 ifo_file <- function(type) {
+  url <- ifo_url(type)
   path <- tempfile(fileext = ".xlsx")
-  curl::curl_download(ifo_url(type), path)
+  curl::curl_download(url, path)
+  # xlsx files are zip archives, which start with this signature
+  if (!identical(readBin(path, "raw", 4L), as.raw(c(0x50, 0x4b, 0x03, 0x04)))) {
+    unlink(path)
+    msg <- sprintf(
+      "ifo.de did not return an xlsx workbook for %s. ifo.de may be blocking automated requests.", # nolint
+      url
+    )
+    stop(msg, call. = FALSE)
+  }
   path
 }
 
@@ -312,10 +322,10 @@ ifo_url <- function(type) {
   pattern <- switch(
     type,
     germany = ,
-    sectors = "gsk",
-    eastern = "ostd",
-    saxony = "sachsen",
-    export = "export",
+    sectors = "ifo Business Climate (",
+    eastern = "ifo Business Climate for Eastern Germany",
+    saxony = "ifo Business Climate Saxony",
+    export = "ifo Export Expectations",
     employment = "ifo Employment Barometer",
     export_climate = "ifo Export Climate",
     import_climate = "ifo Import Climate",
@@ -329,14 +339,19 @@ ifo_url <- function(type) {
     vintage_construction = "vintage/Construction-",
     type
   )
-  links <- read_html("https://www.ifo.de/en/ifo-time-series") |>
+  page <- "https://www.ifo.de/en/ifo-time-series"
+  links <- read_html(page) |>
     html_elements(".paragraph--linkliste") |>
     html_elements("a")
   urls <- html_attr(links, "href")
   labels <- paste(urls, html_attr(links, "title"), html_text2(links))
 
   if (length(urls) == 0L) {
-    stop("Found no timeseries urls.", call. = FALSE)
+    msg <- sprintf(
+      "Found no time series links on %s. ifo.de may have changed the page or be blocking automated requests.", # nolint
+      page
+    )
+    stop(msg, call. = FALSE)
   }
   url <- urls[grepl(pattern, labels, fixed = TRUE)]
   if (length(url) == 0L) {
